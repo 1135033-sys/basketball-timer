@@ -170,7 +170,6 @@ HTML_CODE = """
     </div>
 
     <div class="scores">
-      <!-- 主隊 -->
       <div class="team-box">
         <input type="text" class="team-name-input" value="主隊 HOME" aria-label="主隊名稱" />
         <div class="score" id="homeScore">0</div>
@@ -190,7 +189,6 @@ HTML_CODE = """
         </div>
       </div>
 
-      <!-- 客隊 -->
       <div class="team-box">
         <input type="text" class="team-name-input" value="客隊 GUEST" aria-label="客隊名稱" />
         <div class="score" id="guestScore">0</div>
@@ -214,7 +212,6 @@ HTML_CODE = """
 
   <script>
     const MAX_QUARTERS = 10;
-    // 以 0.1 秒（十分之一秒）為單位儲存總時間，10 分鐘 = 6000 個 0.1 秒
     let gameTenths = 10 * 600;
     let shotSeconds = 24;
     let quarter = 1;
@@ -263,7 +260,6 @@ HTML_CODE = """
     function updateDisplay() {
       const clockEl = document.getElementById('gameClock');
 
-      // 小於 1 分鐘（600 個 0.1 秒）開啟 1/10 秒顯示模式
       if (gameTenths < 600) {
         const secs = String(Math.floor(gameTenths / 10)).padStart(2, '0');
         const tenths = gameTenths % 10;
@@ -300,3 +296,6 @@ HTML_CODE = """
         shotStatusEl.className = 'status-badge';
       }
 
+      document.getElementById('nextQuarterBtn').disabled = (quarter >= MAX_QUARTERS);
+
+      const homeFoulEl = document.getElementById('homeFouls');
