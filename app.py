@@ -33,12 +33,28 @@ HTML_CODE = """
       margin: 5px 0;
       font-variant-numeric: tabular-nums;
     }
+    .clock-last-minute {
+      color: #ff5252;
+    }
     .shot-clock {
-      font-size: 3.2rem;
+      font-size: 3.5rem;
       font-weight: bold;
       color: #f44336;
       margin: 5px 0;
       font-variant-numeric: tabular-nums;
+    }
+    .status-badge {
+      display: inline-block;
+      font-size: 0.8rem;
+      padding: 2px 8px;
+      border-radius: 4px;
+      margin-bottom: 5px;
+      background: #333;
+      color: #aaa;
+    }
+    .status-running {
+      background: #1b5e20;
+      color: #81c784;
     }
     .scores {
       display: flex;
@@ -102,33 +118,55 @@ HTML_CODE = """
       transition: background 0.15s;
     }
     button:hover { background-color: #555; }
+    button:disabled {
+      background-color: #2a2a2a;
+      color: #666;
+      cursor: not-allowed;
+    }
     .btn-primary { background-color: #2196F3; font-weight: bold; }
     .btn-primary:hover { background-color: #1976D2; }
+    .btn-shot { background-color: #d32f2f; font-weight: bold; }
+    .btn-shot:hover { background-color: #b71c1c; }
     .btn-danger { background-color: #e53935; }
     .btn-danger:hover { background-color: #c62828; }
     .btn-buzzer { background-color: #ff9800; color: #000; font-weight: bold; }
     .btn-buzzer:hover { background-color: #f57c00; }
-    .btn-small { padding: 5px 10px; font-size: 0.85rem; }
+    .btn-small { padding: 6px 10px; font-size: 0.85rem; }
   </style>
 </head>
 <body>
   <div class="board">
-    <h2>第 <span id="quarter">1</span> 節</h2>
+    <h2>第 <span id="quarter">1</span> 節 <span style="font-size: 0.9rem; color: #888;">(上限 10 節)</span></h2>
+    <div><span id="gameStatus" class="status-badge">主計時：暫停中</span></div>
     <div class="clock" id="gameClock">10:00</div>
     <div>
-      <button class="btn-primary" onclick="toggleTimer()">開始 / 暫停</button>
-      <button onclick="nextQuarter()">下一節</button>
+      <button class="btn-primary" onclick="toggleGameTimer()">主計時 開始 / 暫停</button>
+      <button id="nextQuarterBtn" onclick="nextQuarter()">下一節</button>
       <button class="btn-buzzer" onclick="playBuzzer(1.0)">測試蜂鳴器</button>
       <button class="btn-danger" onclick="resetGame()">全部重設</button>
+    </div>
+    <div style="margin-top: 8px;">
+      <button class="btn-small" onclick="adjustGameTime(600)">+1 分</button>
+      <button class="btn-small" onclick="adjustGameTime(-600)">-1 分</button>
+      <button class="btn-small" onclick="adjustGameTime(10)">+1 秒</button>
+      <button class="btn-small" onclick="adjustGameTime(-10)">-1 秒</button>
+      <button class="btn-small" onclick="adjustGameTime(1)">+0.1 秒</button>
+      <button class="btn-small" onclick="adjustGameTime(-1)">-0.1 秒</button>
     </div>
 
     <hr style="border-color: #333; margin: 18px 0;">
 
-    <div style="color: #aaa; font-size: 0.9rem;">進攻時間 (SHOT CLOCK)</div>
+    <div style="color: #aaa; font-size: 0.9rem; margin-bottom: 4px;">進攻時間 (SHOT CLOCK)</div>
+    <div><span id="shotStatus" class="status-badge">進攻計時：暫停中</span></div>
     <div class="shot-clock" id="shotClock">24</div>
     <div>
+      <button class="btn-shot" onclick="toggleShotTimer()">進攻 開始 / 暫停</button>
       <button onclick="resetShotClock(24)">重設 24 秒</button>
       <button onclick="resetShotClock(14)">重設 14 秒</button>
+    </div>
+    <div style="margin-top: 6px;">
+      <button class="btn-small" onclick="adjustShotSeconds(1)">+1 秒</button>
+      <button class="btn-small" onclick="adjustShotSeconds(-1)">-1 秒</button>
     </div>
 
     <div class="scores">
@@ -175,29 +213,35 @@ HTML_CODE = """
   </div>
 
   <script>
-    let gameSeconds = 10 * 60;
+    const MAX_QUARTERS = 10;
+    // 以 0.1 秒（十分之一秒）為單位儲存總時間，10 分鐘 = 6000 個 0.1 秒
+    let gameTenths = 10 * 600;
     let shotSeconds = 24;
     let quarter = 1;
     let homeScore = 0;
     let guestScore = 0;
     let homeFouls = 0;
     let guestFouls = 0;
-    let timerInterval = null;
+
+    let gameInterval = null;
+    let shotInterval = null;
     let audioCtx = null;
 
-    // 合成球場蜂鳴器音效
-    function playBuzzer(duration = 1.5) {
+    function initAudio() {
       if (!audioCtx) {
         audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       }
       if (audioCtx.state === 'suspended') {
         audioCtx.resume();
       }
+    }
+
+    function playBuzzer(duration = 1.5) {
+      initAudio();
       const osc1 = audioCtx.createOscillator();
       const osc2 = audioCtx.createOscillator();
       const gainNode = audioCtx.createGain();
 
-      // 雙鋸齒波疊加出低沉厚實的球場蜂鳴聲
       osc1.type = 'sawtooth';
       osc2.type = 'sawtooth';
       osc1.frequency.setValueAtTime(145, audioCtx.currentTime);
@@ -217,108 +261,42 @@ HTML_CODE = """
     }
 
     function updateDisplay() {
-      const mins = String(Math.floor(gameSeconds / 60)).padStart(2, '0');
-      const secs = String(gameSeconds % 60).padStart(2, '0');
-      document.getElementById('gameClock').textContent = `${mins}:${secs}`;
+      const clockEl = document.getElementById('gameClock');
+
+      // 小於 1 分鐘（600 個 0.1 秒）開啟 1/10 秒顯示模式
+      if (gameTenths < 600) {
+        const secs = String(Math.floor(gameTenths / 10)).padStart(2, '0');
+        const tenths = gameTenths % 10;
+        clockEl.textContent = `${secs}.${tenths}`;
+        clockEl.classList.add('clock-last-minute');
+      } else {
+        const totalSecs = Math.floor(gameTenths / 10);
+        const mins = String(Math.floor(totalSecs / 60)).padStart(2, '0');
+        const secs = String(totalSecs % 60).padStart(2, '0');
+        clockEl.textContent = `${mins}:${secs}`;
+        clockEl.classList.remove('clock-last-minute');
+      }
+
       document.getElementById('shotClock').textContent = shotSeconds;
       document.getElementById('quarter').textContent = quarter;
       document.getElementById('homeScore').textContent = homeScore;
       document.getElementById('guestScore').textContent = guestScore;
 
-      // 更新犯規顯示與滿 5 次加罰提醒
-      const homeFoulEl = document.getElementById('homeFouls');
-      const guestFoulEl = document.getElementById('guestFouls');
-      homeFoulEl.textContent = homeFouls;
-      guestFoulEl.textContent = guestFouls;
-
-      homeFoulEl.className = homeFouls >= 5 ? 'foul-count bonus-alert' : 'foul-count';
-      guestFoulEl.className = guestFouls >= 5 ? 'foul-count bonus-alert' : 'foul-count';
-
-      document.getElementById('homeBonus').innerHTML = homeFouls >= 5 ? '<span class="bonus-alert">⚠️ 團隊犯規滿 5 次（對手加罰）</span>' : '';
-      document.getElementById('guestBonus').innerHTML = guestFouls >= 5 ? '<span class="bonus-alert">⚠️ 團隊犯規滿 5 次（對手加罰）</span>' : '';
-    }
-
-    function toggleTimer() {
-      // 點擊開始時先初始化音效權限（避免瀏覽器阻擋自動播放）
-      if (!audioCtx) {
-        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      }
-      if (audioCtx.state === 'suspended') {
-        audioCtx.resume();
-      }
-
-      if (timerInterval) {
-        clearInterval(timerInterval);
-        timerInterval = null;
+      const gameStatusEl = document.getElementById('gameStatus');
+      if (gameInterval) {
+        gameStatusEl.textContent = '主計時：計時中';
+        gameStatusEl.className = 'status-badge status-running';
       } else {
-        timerInterval = setInterval(() => {
-          if (gameSeconds > 0) gameSeconds--;
-          if (shotSeconds > 0) shotSeconds--;
-          
-          updateDisplay();
-
-          if (gameSeconds === 0) {
-            clearInterval(timerInterval);
-            timerInterval = null;
-            playBuzzer(2.0); // 單節結束響 2 秒長音
-          } else if (shotSeconds === 0) {
-            clearInterval(timerInterval);
-            timerInterval = null;
-            playBuzzer(1.2); // 24 秒違例響 1.2 秒
-          }
-        }, 1000);
+        gameStatusEl.textContent = '主計時：暫停中';
+        gameStatusEl.className = 'status-badge';
       }
-    }
 
-    function resetShotClock(sec) {
-      shotSeconds = sec;
-      updateDisplay();
-    }
+      const shotStatusEl = document.getElementById('shotStatus');
+      if (shotInterval) {
+        shotStatusEl.textContent = '進攻計時：計時中';
+        shotStatusEl.className = 'status-badge status-running';
+      } else {
+        shotStatusEl.textContent = '進攻計時：暫停中';
+        shotStatusEl.className = 'status-badge';
+      }
 
-    function addScore(team, points) {
-      if (team === 'home') homeScore = Math.max(0, homeScore + points);
-      else guestScore = Math.max(0, guestScore + points);
-      updateDisplay();
-    }
-
-    function changeFoul(team, delta) {
-      if (team === 'home') homeFouls = Math.max(0, homeFouls + delta);
-      else guestFouls = Math.max(0, guestFouls + delta);
-      updateDisplay();
-    }
-
-    function nextQuarter() {
-      clearInterval(timerInterval);
-      timerInterval = null;
-      quarter++;
-      gameSeconds = 10 * 60;
-      shotSeconds = 24;
-      // 進入下一節自動將單節團隊犯規歸零
-      homeFouls = 0;
-      guestFouls = 0;
-      updateDisplay();
-    }
-
-    function resetGame() {
-      clearInterval(timerInterval);
-      timerInterval = null;
-      gameSeconds = 10 * 60;
-      shotSeconds = 24;
-      quarter = 1;
-      homeScore = 0;
-      guestScore = 0;
-      homeFouls = 0;
-      guestFouls = 0;
-      updateDisplay();
-    }
-  </script>
-</body>
-</html>
-"""
-
-@app.route("/")
-def home():
-    return render_template_string(HTML_CODE)
-
-if __name__ == "__main__":
-    app.run()
