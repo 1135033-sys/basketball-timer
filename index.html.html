@@ -1,3 +1,8 @@
+from flask import Flask, render_template_string
+
+app = Flask(__name__)
+
+HTML_CODE = """
 <!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
@@ -6,166 +11,292 @@
   <title>線上籃球計時器</title>
   <style>
     body {
-      font-family: Arial, sans-serif;
-      background-color: #1a1a1a;
+      font-family: 'Segoe UI', Arial, sans-serif;
+      background-color: #121212;
       color: #ffffff;
       text-align: center;
-      padding: 20px;
+      padding: 15px;
+      margin: 0;
     }
     .board {
-      max-width: 600px;
+      max-width: 680px;
       margin: 0 auto;
-      background: #2b2b2b;
-      padding: 25px;
-      border-radius: 12px;
-      box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+      background: #222222;
+      padding: 20px;
+      border-radius: 14px;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.6);
     }
     .clock {
       font-size: 4.5rem;
       font-weight: bold;
       color: #ff9800;
-      margin: 10px 0;
+      margin: 5px 0;
+      font-variant-numeric: tabular-nums;
+    }
+    .clock-last-minute {
+      color: #ff5252;
     }
     .shot-clock {
-      font-size: 3rem;
+      font-size: 3.5rem;
       font-weight: bold;
       color: #f44336;
-      margin: 10px 0;
+      margin: 5px 0;
+      font-variant-numeric: tabular-nums;
+    }
+    .status-badge {
+      display: inline-block;
+      font-size: 0.8rem;
+      padding: 2px 8px;
+      border-radius: 4px;
+      margin-bottom: 5px;
+      background: #333;
+      color: #aaa;
+    }
+    .status-running {
+      background: #1b5e20;
+      color: #81c784;
     }
     .scores {
       display: flex;
-      justify-content: space-around;
+      justify-content: space-between;
+      gap: 15px;
       margin: 20px 0;
     }
     .team-box {
-      background: #1a1a1a;
-      padding: 15px 30px;
-      border-radius: 8px;
+      flex: 1;
+      background: #181818;
+      padding: 15px;
+      border-radius: 10px;
+      border: 1px solid #333;
+    }
+    .team-name-input {
+      background: transparent;
+      border: none;
+      border-bottom: 1px dashed #666;
+      color: #fff;
+      font-size: 1.3rem;
+      font-weight: bold;
+      text-align: center;
+      width: 85%;
+      padding: 4px;
+      margin-bottom: 8px;
+    }
+    .team-name-input:focus {
+      outline: none;
+      border-bottom: 1px solid #2196F3;
     }
     .score {
-      font-size: 3rem;
+      font-size: 3.5rem;
       font-weight: bold;
-      margin: 10px 0;
+      margin: 8px 0;
+      color: #4caf50;
+    }
+    .foul-box {
+      margin-top: 15px;
+      padding-top: 12px;
+      border-top: 1px solid #333;
+      font-size: 1rem;
+    }
+    .foul-count {
+      font-size: 1.5rem;
+      font-weight: bold;
+      margin: 0 8px;
+    }
+    .bonus-alert {
+      color: #ff5252;
+      font-weight: bold;
     }
     button {
-      padding: 10px 16px;
-      font-size: 1rem;
-      margin: 4px;
+      padding: 9px 14px;
+      font-size: 0.95rem;
+      margin: 3px;
       border: none;
       border-radius: 6px;
       cursor: pointer;
-      background-color: #444;
+      background-color: #3a3a3a;
       color: white;
+      transition: background 0.15s;
     }
-    button:hover { background-color: #666; }
-    .btn-primary { background-color: #2196F3; }
+    button:hover { background-color: #555; }
+    button:disabled {
+      background-color: #2a2a2a;
+      color: #666;
+      cursor: not-allowed;
+    }
+    .btn-primary { background-color: #2196F3; font-weight: bold; }
+    .btn-primary:hover { background-color: #1976D2; }
+    .btn-shot { background-color: #d32f2f; font-weight: bold; }
+    .btn-shot:hover { background-color: #b71c1c; }
     .btn-danger { background-color: #e53935; }
+    .btn-danger:hover { background-color: #c62828; }
+    .btn-buzzer { background-color: #ff9800; color: #000; font-weight: bold; }
+    .btn-buzzer:hover { background-color: #f57c00; }
+    .btn-small { padding: 6px 10px; font-size: 0.85rem; }
   </style>
 </head>
 <body>
   <div class="board">
-    <h2>第 <span id="quarter">1</span> 節</h2>
+    <h2>第 <span id="quarter">1</span> 節 <span style="font-size: 0.9rem; color: #888;">(上限 10 節)</span></h2>
+    <div><span id="gameStatus" class="status-badge">主計時：暫停中</span></div>
     <div class="clock" id="gameClock">10:00</div>
     <div>
-      <button class="btn-primary" onclick="toggleTimer()">開始 / 暫停</button>
-      <button onclick="nextQuarter()">下一節</button>
+      <button class="btn-primary" onclick="toggleGameTimer()">主計時 開始 / 暫停</button>
+      <button id="nextQuarterBtn" onclick="nextQuarter()">下一節</button>
+      <button class="btn-buzzer" onclick="playBuzzer(1.0)">測試蜂鳴器</button>
       <button class="btn-danger" onclick="resetGame()">全部重設</button>
     </div>
+    <div style="margin-top: 8px;">
+      <button class="btn-small" onclick="adjustGameTime(600)">+1 分</button>
+      <button class="btn-small" onclick="adjustGameTime(-600)">-1 分</button>
+      <button class="btn-small" onclick="adjustGameTime(10)">+1 秒</button>
+      <button class="btn-small" onclick="adjustGameTime(-10)">-1 秒</button>
+      <button class="btn-small" onclick="adjustGameTime(1)">+0.1 秒</button>
+      <button class="btn-small" onclick="adjustGameTime(-1)">-0.1 秒</button>
+    </div>
 
-    <hr style="border-color: #444; margin: 20px 0;">
+    <hr style="border-color: #333; margin: 18px 0;">
 
-    <div>進攻時間 (24秒)</div>
+    <div style="color: #aaa; font-size: 0.9rem; margin-bottom: 4px;">進攻時間 (SHOT CLOCK)</div>
+    <div><span id="shotStatus" class="status-badge">進攻計時：暫停中</span></div>
     <div class="shot-clock" id="shotClock">24</div>
     <div>
+      <button class="btn-shot" onclick="toggleShotTimer()">進攻 開始 / 暫停</button>
       <button onclick="resetShotClock(24)">重設 24 秒</button>
       <button onclick="resetShotClock(14)">重設 14 秒</button>
     </div>
+    <div style="margin-top: 6px;">
+      <button class="btn-small" onclick="adjustShotSeconds(1)">+1 秒</button>
+      <button class="btn-small" onclick="adjustShotSeconds(-1)">-1 秒</button>
+    </div>
 
     <div class="scores">
+      <!-- 主隊 -->
       <div class="team-box">
-        <div>主隊 (HOME)</div>
+        <input type="text" class="team-name-input" value="主隊 HOME" aria-label="主隊名稱" />
         <div class="score" id="homeScore">0</div>
-        <button onclick="addScore('home', 1)">+1</button>
-        <button onclick="addScore('home', 2)">+2</button>
-        <button onclick="addScore('home', 3)">+3</button>
+        <div>
+          <button onclick="addScore('home', 1)">+1</button>
+          <button onclick="addScore('home', 2)">+2</button>
+          <button onclick="addScore('home', 3)">+3</button>
+          <button class="btn-small" onclick="addScore('home', -1)">-1</button>
+        </div>
+        <div class="foul-box">
+          團隊犯規：<span class="foul-count" id="homeFouls">0</span>
+          <div style="margin-top: 6px;">
+            <button class="btn-small" onclick="changeFoul('home', 1)">+1 犯規</button>
+            <button class="btn-small" onclick="changeFoul('home', -1)">-1</button>
+          </div>
+          <div id="homeBonus" style="height: 20px; margin-top: 4px; font-size: 0.85rem;"></div>
+        </div>
       </div>
+
+      <!-- 客隊 -->
       <div class="team-box">
-        <div>客隊 (GUEST)</div>
+        <input type="text" class="team-name-input" value="客隊 GUEST" aria-label="客隊名稱" />
         <div class="score" id="guestScore">0</div>
-        <button onclick="addScore('guest', 1)">+1</button>
-        <button onclick="addScore('guest', 2)">+2</button>
-        <button onclick="addScore('guest', 3)">+3</button>
+        <div>
+          <button onclick="addScore('guest', 1)">+1</button>
+          <button onclick="addScore('guest', 2)">+2</button>
+          <button onclick="addScore('guest', 3)">+3</button>
+          <button class="btn-small" onclick="addScore('guest', -1)">-1</button>
+        </div>
+        <div class="foul-box">
+          團隊犯規：<span class="foul-count" id="guestFouls">0</span>
+          <div style="margin-top: 6px;">
+            <button class="btn-small" onclick="changeFoul('guest', 1)">+1 犯規</button>
+            <button class="btn-small" onclick="changeFoul('guest', -1)">-1</button>
+          </div>
+          <div id="guestBonus" style="height: 20px; margin-top: 4px; font-size: 0.85rem;"></div>
+        </div>
       </div>
     </div>
   </div>
 
   <script>
-    let gameSeconds = 10 * 60; // 單節 10 分鐘
-    let shotSeconds = 24;      // 進攻 24 秒
+    const MAX_QUARTERS = 10;
+    // 以 0.1 秒（十分之一秒）為單位儲存總時間，10 分鐘 = 6000 個 0.1 秒
+    let gameTenths = 10 * 600;
+    let shotSeconds = 24;
     let quarter = 1;
     let homeScore = 0;
     let guestScore = 0;
-    let timerInterval = null;
+    let homeFouls = 0;
+    let guestFouls = 0;
+
+    let gameInterval = null;
+    let shotInterval = null;
+    let audioCtx = null;
+
+    function initAudio() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+    }
+
+    function playBuzzer(duration = 1.5) {
+      initAudio();
+      const osc1 = audioCtx.createOscillator();
+      const osc2 = audioCtx.createOscillator();
+      const gainNode = audioCtx.createGain();
+
+      osc1.type = 'sawtooth';
+      osc2.type = 'sawtooth';
+      osc1.frequency.setValueAtTime(145, audioCtx.currentTime);
+      osc2.frequency.setValueAtTime(152, audioCtx.currentTime);
+
+      gainNode.gain.setValueAtTime(0.35, audioCtx.currentTime);
+      gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+
+      osc1.connect(gainNode);
+      osc2.connect(gainNode);
+      gainNode.connect(audioCtx.destination);
+
+      osc1.start();
+      osc2.start();
+      osc1.stop(audioCtx.currentTime + duration);
+      osc2.stop(audioCtx.currentTime + duration);
+    }
 
     function updateDisplay() {
-      const mins = String(Math.floor(gameSeconds / 60)).padStart(2, '0');
-      const secs = String(gameSeconds % 60).padStart(2, '0');
-      document.getElementById('gameClock').textContent = `${mins}:${secs}`;
+      const clockEl = document.getElementById('gameClock');
+
+      // 小於 1 分鐘（600 個 0.1 秒）開啟 1/10 秒顯示模式
+      if (gameTenths < 600) {
+        const secs = String(Math.floor(gameTenths / 10)).padStart(2, '0');
+        const tenths = gameTenths % 10;
+        clockEl.textContent = `${secs}.${tenths}`;
+        clockEl.classList.add('clock-last-minute');
+      } else {
+        const totalSecs = Math.floor(gameTenths / 10);
+        const mins = String(Math.floor(totalSecs / 60)).padStart(2, '0');
+        const secs = String(totalSecs % 60).padStart(2, '0');
+        clockEl.textContent = `${mins}:${secs}`;
+        clockEl.classList.remove('clock-last-minute');
+      }
+
       document.getElementById('shotClock').textContent = shotSeconds;
       document.getElementById('quarter').textContent = quarter;
       document.getElementById('homeScore').textContent = homeScore;
       document.getElementById('guestScore').textContent = guestScore;
-    }
 
-    function toggleTimer() {
-      if (timerInterval) {
-        clearInterval(timerInterval);
-        timerInterval = null;
+      const gameStatusEl = document.getElementById('gameStatus');
+      if (gameInterval) {
+        gameStatusEl.textContent = '主計時：計時中';
+        gameStatusEl.className = 'status-badge status-running';
       } else {
-        timerInterval = setInterval(() => {
-          if (gameSeconds > 0) gameSeconds--;
-          if (shotSeconds > 0) shotSeconds--;
-          
-          if (gameSeconds === 0 || shotSeconds === 0) {
-            clearInterval(timerInterval);
-            timerInterval = null;
-            alert("時間到！");
-          }
-          updateDisplay();
-        }, 1000);
+        gameStatusEl.textContent = '主計時：暫停中';
+        gameStatusEl.className = 'status-badge';
       }
-    }
 
-    function resetShotClock(sec) {
-      shotSeconds = sec;
-      updateDisplay();
-    }
+      const shotStatusEl = document.getElementById('shotStatus');
+      if (shotInterval) {
+        shotStatusEl.textContent = '進攻計時：計時中';
+        shotStatusEl.className = 'status-badge status-running';
+      } else {
+        shotStatusEl.textContent = '進攻計時：暫停中';
+        shotStatusEl.className = 'status-badge';
+      }
 
-    function addScore(team, points) {
-      if (team === 'home') homeScore += points;
-      else guestScore += points;
-      updateDisplay();
-    }
-
-    function nextQuarter() {
-      clearInterval(timerInterval);
-      timerInterval = null;
-      quarter++;
-      gameSeconds = 10 * 60;
-      shotSeconds = 24;
-      updateDisplay();
-    }
-
-    function resetGame() {
-      clearInterval(timerInterval);
-      timerInterval = null;
-      gameSeconds = 10 * 60;
-      shotSeconds = 24;
-      quarter = 1;
-      homeScore = 0;
-      guestScore = 0;
-      updateDisplay();
-    }
-  </script>
-</body>
-</html>
