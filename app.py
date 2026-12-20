@@ -10,20 +10,30 @@ HTML_CODE = """<!DOCTYPE html>
   <title>線上籃球計時器</title>
   <style>
     body { font-family: Arial, sans-serif; background: #121212; color: #fff; text-align: center; padding: 15px; margin: 0; }
-    .board { max-width: 680px; margin: 0 auto; background: #222; padding: 20px; border-radius: 14px; }
+    .board { max-width: 720px; margin: 0 auto; background: #222; padding: 20px; border-radius: 14px; }
     .clock { font-size: 4.5rem; font-weight: bold; color: #ff9800; margin: 5px 0; font-variant-numeric: tabular-nums; }
     .clock-last-minute { color: #ff5252; }
     .shot-clock { font-size: 3.5rem; font-weight: bold; color: #f44336; margin: 5px 0; font-variant-numeric: tabular-nums; }
     .shot-clock-off { color: #555; }
     .status-badge { display: inline-block; font-size: 0.8rem; padding: 2px 8px; border-radius: 4px; margin-bottom: 5px; background: #333; color: #aaa; }
     .status-running { background: #1b5e20; color: #81c784; }
-    .scores { display: flex; justify-content: space-between; gap: 15px; margin: 20px 0; }
+
+    /* 比數與球權輪替區塊排版 */
+    .scores { display: flex; justify-content: space-between; align-items: stretch; gap: 12px; margin: 20px 0; }
     .team-box { flex: 1; background: #181818; padding: 15px; border-radius: 10px; border: 1px solid #333; }
     .team-name-input { background: transparent; border: none; border-bottom: 1px dashed #666; color: #fff; font-size: 1.3rem; font-weight: bold; text-align: center; width: 85%; padding: 4px; margin-bottom: 8px; }
     .score { font-size: 3.5rem; font-weight: bold; margin: 8px 0; color: #4caf50; }
     .foul-box { margin-top: 15px; padding-top: 12px; border-top: 1px solid #333; font-size: 1rem; }
     .foul-count { font-size: 1.5rem; font-weight: bold; margin: 0 8px; }
     .bonus-alert { color: #ff5252; font-weight: bold; }
+
+    /* 球權輪替指示器樣式 */
+    .possession-box { display: flex; flex-direction: column; justify-content: center; align-items: center; background: #181818; padding: 12px 10px; border-radius: 10px; border: 1px solid #333; min-width: 110px; }
+    .possession-label { font-size: 0.8rem; color: #aaa; margin-bottom: 8px; }
+    .possession-arrows { display: flex; align-items: center; gap: 8px; font-size: 2rem; font-weight: bold; margin: 6px 0; cursor: pointer; user-select: none; }
+    .arrow { color: #333; transition: color 0.2s, transform 0.2s; }
+    .arrow-active { color: #ff9800; text-shadow: 0 0 10px rgba(255, 152, 0, 0.6); transform: scale(1.15); }
+
     button { padding: 9px 14px; font-size: 0.95rem; margin: 3px; border: none; border-radius: 6px; cursor: pointer; background: #3a3a3a; color: white; }
     button:hover { background: #555; }
     button:disabled { background: #2a2a2a; color: #666; cursor: not-allowed; }
@@ -36,7 +46,7 @@ HTML_CODE = """<!DOCTYPE html>
 </head>
 <body>
   <div class="board">
-    <h2>第 <span id="quarter">1</span> 節 <span style="font-size: 0.9rem; color: #888;">(上限 10 節)</span></h2>
+    <h2 id="periodTitle">第 1 節</h2>
     <div><span id="gameStatus" class="status-badge">主計時：暫停中</span></div>
     <div class="clock" id="gameClock">10:00</div>
     <div>
@@ -68,7 +78,9 @@ HTML_CODE = """<!DOCTYPE html>
       <button class="btn-small" onclick="adjustShotTime(100)">+0.1 秒</button>
       <button class="btn-small" onclick="adjustShotTime(-100)">-0.1 秒</button>
     </div>
+
     <div class="scores">
+      <!-- 主隊 -->
       <div class="team-box">
         <input type="text" id="homeName" class="team-name-input" value="主隊 HOME" />
         <div class="score" id="homeScore">0</div>
@@ -87,6 +99,18 @@ HTML_CODE = """<!DOCTYPE html>
           <div id="homeBonus" style="height: 20px; margin-top: 4px; font-size: 0.85rem;"></div>
         </div>
       </div>
+
+      <!-- 球權輪替指示器 -->
+      <div class="possession-box">
+        <div class="possession-label">球權輪替<br>POSSESSION</div>
+        <div class="possession-arrows" onclick="togglePossession()" title="點擊切換球權">
+          <span id="arrowHome" class="arrow arrow-active">◀</span>
+          <span id="arrowGuest" class="arrow">▶</span>
+        </div>
+        <button class="btn-small" onclick="togglePossession()" style="margin-top: 8px;">切換球權</button>
+      </div>
+
+      <!-- 客隊 -->
       <div class="team-box">
         <input type="text" id="guestName" class="team-name-input" value="客隊 GUEST" />
         <div class="score" id="guestScore">0</div>
@@ -107,22 +131,25 @@ HTML_CODE = """<!DOCTYPE html>
       </div>
     </div>
   </div>
-  <script>
-    const MAX_QUARTERS = 10;
-    const DEFAULT_GAME_MS = 600000; // 10 分鐘 = 600,000 毫秒
-    const DEFAULT_SHOT_MS = 24000;  // 24 秒 = 24,000 毫秒
 
-    // 改用高精度毫秒儲存時間狀態
+  <script>
+    // 定義所有允許的節數名稱：第 1~4 節 + OT1~OT3（共 7 節）
+    const PERIOD_NAMES = ['第 1 節', '第 2 節', '第 3 節', '第 4 節', 'OT1', 'OT2', 'OT3'];
+    const DEFAULT_GAME_MS = 600000; // 正規賽 10 分鐘 = 600,000 毫秒
+    const OT_GAME_MS = 300000;      // 延長賽 5 分鐘 = 300,000 毫秒
+    const DEFAULT_SHOT_MS = 24000;  // 進攻時間 24 秒 = 24,000 毫秒
+
     let gameRemainingMs = DEFAULT_GAME_MS;
     let shotRemainingMs = DEFAULT_SHOT_MS;
-    let shotClockDisabled = false; // 當主時間少於重設的進攻時間時關閉顯示
+    let shotClockDisabled = false;
 
     let isGameRunning = false;
     let isShotRunning = false;
     let lastTickTime = null;
     let tickerInterval = null;
 
-    let quarter = 1;
+    let periodIndex = 0;       // 0 代表第 1 節，3 代表第 4 節，4~6 代表 OT1~OT3
+    let possession = 'home';   // 'home'（主隊球權）或 'guest'（客隊球權）
     let homeScore = 0;
     let guestScore = 0;
     let homeFouls = 0;
@@ -154,7 +181,6 @@ HTML_CODE = """<!DOCTYPE html>
       osc2.stop(audioCtx.currentTime + duration);
     }
 
-    // 核心高精度時間推進迴圈（統一對齊主計時與進攻計時）
     function tick() {
       const now = performance.now();
       const delta = now - lastTickTime;
@@ -185,189 +211,4 @@ HTML_CODE = """<!DOCTYPE html>
     function ensureTickerActive() {
       if ((isGameRunning || isShotRunning) && !tickerInterval) {
         lastTickTime = performance.now();
-        tickerInterval = setInterval(tick, 30); // 約 33fps 刷新，兼顧精準度與流暢度
-      } else if (!isGameRunning && !isShotRunning && tickerInterval) {
-        clearInterval(tickerInterval);
-        tickerInterval = null;
-        lastTickTime = null;
-      }
-    }
-
-    function updateDisplay() {
-      // 1. 更新主計時器（最後 1 分鐘內切換為 0.1 秒精度）
-      const clockEl = document.getElementById('gameClock');
-      const totalGameTenths = Math.ceil(gameRemainingMs / 100);
-      if (totalGameTenths < 600) {
-        const secs = String(Math.floor(totalGameTenths / 10)).padStart(2, '0');
-        const tenths = totalGameTenths % 10;
-        clockEl.textContent = `${secs}.${tenths}`;
-        clockEl.classList.add('clock-last-minute');
-      } else {
-        const totalSecs = Math.floor(totalGameTenths / 10);
-        const mins = String(Math.floor(totalSecs / 60)).padStart(2, '0');
-        const secs = String(totalSecs % 60).padStart(2, '0');
-        clockEl.textContent = `${mins}:${secs}`;
-        clockEl.classList.remove('clock-last-minute');
-      }
-
-      // 2. 更新進攻計時器（最後 5 秒內顯示 0.1 秒精度；若已關閉則顯示 --）
-      const shotEl = document.getElementById('shotClock');
-      if (shotClockDisabled) {
-        shotEl.textContent = '--';
-        shotEl.classList.add('shot-clock-off');
-      } else {
-        shotEl.classList.remove('shot-clock-off');
-        const totalShotTenths = Math.ceil(shotRemainingMs / 100);
-        if (totalShotTenths < 50 && totalShotTenths > 0) {
-          const secs = Math.floor(totalShotTenths / 10);
-          const tenths = totalShotTenths % 10;
-          shotEl.textContent = `${secs}.${tenths}`;
-        } else {
-          shotEl.textContent = Math.ceil(shotRemainingMs / 1000);
-        }
-      }
-
-      // 3. 更新狀態標籤與比數
-      document.getElementById('quarter').textContent = quarter;
-      document.getElementById('homeScore').textContent = homeScore;
-      document.getElementById('guestScore').textContent = guestScore;
-
-      const gameStatusEl = document.getElementById('gameStatus');
-      gameStatusEl.textContent = isGameRunning ? '主計時：計時中' : '主計時：暫停中';
-      gameStatusEl.className = isGameRunning ? 'status-badge status-running' : 'status-badge';
-
-      const shotStatusEl = document.getElementById('shotStatus');
-      if (shotClockDisabled) {
-        shotStatusEl.textContent = '進攻計時：已關閉（低於進攻秒數）';
-        shotStatusEl.className = 'status-badge';
-      } else {
-        shotStatusEl.textContent = isShotRunning ? '進攻計時：計時中' : '進攻計時：暫停中';
-        shotStatusEl.className = isShotRunning ? 'status-badge status-running' : 'status-badge';
-      }
-
-      document.getElementById('nextQuarterBtn').disabled = (quarter >= MAX_QUARTERS);
-
-      const homeFoulEl = document.getElementById('homeFouls');
-      const guestFoulEl = document.getElementById('guestFouls');
-      homeFoulEl.textContent = homeFouls;
-      guestFoulEl.textContent = guestFouls;
-      homeFoulEl.className = homeFouls >= 5 ? 'foul-count bonus-alert' : 'foul-count';
-      guestFoulEl.className = guestFouls >= 5 ? 'foul-count bonus-alert' : 'foul-count';
-      document.getElementById('homeBonus').innerHTML = homeFouls >= 5 ? '<span class="bonus-alert">⚠️ 團隊犯規滿 5 次（對手加罰）</span>' : '';
-      document.getElementById('guestBonus').innerHTML = guestFouls >= 5 ? '<span class="bonus-alert">⚠️ 團隊犯規滿 5 次（對手加罰）</span>' : '';
-    }
-
-    function stopAllTimers(shouldUpdateDisplay = true) {
-      isGameRunning = false;
-      isShotRunning = false;
-      ensureTickerActive();
-      if (shouldUpdateDisplay) updateDisplay();
-    }
-
-    function toggleGameTimer() {
-      initAudio();
-      if (isGameRunning) {
-        stopAllTimers();
-      } else {
-        if (gameRemainingMs <= 0) return;
-        isGameRunning = true;
-        if (!shotClockDisabled && shotRemainingMs > 0) {
-          isShotRunning = true;
-        }
-        ensureTickerActive();
-        updateDisplay();
-      }
-    }
-
-    function toggleShotTimer() {
-      initAudio();
-      if (shotClockDisabled) return;
-      if (isShotRunning) {
-        isShotRunning = false;
-      } else {
-        if (shotRemainingMs <= 0) return;
-        isShotRunning = true;
-      }
-      ensureTickerActive();
-      updateDisplay();
-    }
-
-    function adjustGameTime(deltaMs) {
-      gameRemainingMs = Math.max(0, gameRemainingMs + deltaMs);
-      if (shotClockDisabled && gameRemainingMs > shotRemainingMs) {
-        shotClockDisabled = false;
-      }
-      updateDisplay();
-    }
-
-    function resetShotClock(sec) {
-      const targetMs = sec * 1000;
-      shotRemainingMs = targetMs;
-
-      if (gameRemainingMs > 0 && gameRemainingMs <= targetMs) {
-        shotClockDisabled = true;
-        isShotRunning = false;
-      } else {
-        shotClockDisabled = false;
-        if (isGameRunning) {
-          isShotRunning = true;
-        }
-      }
-      ensureTickerActive();
-      updateDisplay();
-    }
-
-    function adjustShotTime(deltaMs) {
-      shotClockDisabled = false;
-      shotRemainingMs = Math.max(0, shotRemainingMs + deltaMs);
-      updateDisplay();
-    }
-
-    function addScore(team, points) {
-      if (team === 'home') homeScore = Math.max(0, homeScore + points);
-      else guestScore = Math.max(0, guestScore + points);
-      updateDisplay();
-    }
-
-    function changeFoul(team, delta) {
-      if (team === 'home') homeFouls = Math.max(0, homeFouls + delta);
-      else guestFouls = Math.max(0, guestFouls + delta);
-      updateDisplay();
-    }
-
-    function nextQuarter() {
-      if (quarter >= MAX_QUARTERS) return;
-      stopAllTimers(false);
-      quarter++;
-      gameRemainingMs = DEFAULT_GAME_MS;
-      shotRemainingMs = DEFAULT_SHOT_MS;
-      shotClockDisabled = false;
-      homeFouls = 0;
-      guestFouls = 0;
-      updateDisplay();
-    }
-
-    function resetGame() {
-      stopAllTimers(false);
-      gameRemainingMs = DEFAULT_GAME_MS;
-      shotRemainingMs = DEFAULT_SHOT_MS;
-      shotClockDisabled = false;
-      quarter = 1;
-      homeScore = 0;
-      guestScore = 0;
-      homeFouls = 0;
-      guestFouls = 0;
-      document.getElementById('homeName').value = '主隊 HOME';
-      document.getElementById('guestName').value = '客隊 GUEST';
-      updateDisplay();
-    }
-  </script>
-</body>
-</html>"""
-
-@app.route("/")
-def home():
-    return render_template_string(HTML_CODE)
-
-if __name__ == "__main__":
-    app.run()
+        tickerInterval = setInterval(tick, 30);
