@@ -14,6 +14,7 @@ HTML_CODE = """<!DOCTYPE html>
     .clock { font-size: 4.5rem; font-weight: bold; color: #ff9800; margin: 5px 0; font-variant-numeric: tabular-nums; }
     .clock-last-minute { color: #ff5252; }
     .shot-clock { font-size: 3.5rem; font-weight: bold; color: #f44336; margin: 5px 0; font-variant-numeric: tabular-nums; }
+    .shot-clock-off { color: #555; }
     .status-badge { display: inline-block; font-size: 0.8rem; padding: 2px 8px; border-radius: 4px; margin-bottom: 5px; background: #333; color: #aaa; }
     .status-running { background: #1b5e20; color: #81c784; }
     .scores { display: flex; justify-content: space-between; gap: 15px; margin: 20px 0; }
@@ -45,12 +46,12 @@ HTML_CODE = """<!DOCTYPE html>
       <button class="btn-danger" onclick="resetGame()">全部重設</button>
     </div>
     <div style="margin-top: 8px;">
-      <button class="btn-small" onclick="adjustGameTime(600)">+1 分</button>
-      <button class="btn-small" onclick="adjustGameTime(-600)">-1 分</button>
-      <button class="btn-small" onclick="adjustGameTime(10)">+1 秒</button>
-      <button class="btn-small" onclick="adjustGameTime(-10)">-1 秒</button>
-      <button class="btn-small" onclick="adjustGameTime(1)">+0.1 秒</button>
-      <button class="btn-small" onclick="adjustGameTime(-1)">-0.1 秒</button>
+      <button class="btn-small" onclick="adjustGameTime(60000)">+1 分</button>
+      <button class="btn-small" onclick="adjustGameTime(-60000)">-1 分</button>
+      <button class="btn-small" onclick="adjustGameTime(1000)">+1 秒</button>
+      <button class="btn-small" onclick="adjustGameTime(-1000)">-1 秒</button>
+      <button class="btn-small" onclick="adjustGameTime(100)">+0.1 秒</button>
+      <button class="btn-small" onclick="adjustGameTime(-100)">-0.1 秒</button>
     </div>
     <hr style="border-color: #333; margin: 18px 0;">
     <div style="color: #aaa; font-size: 0.9rem; margin-bottom: 4px;">進攻時間 (SHOT CLOCK)</div>
@@ -62,12 +63,14 @@ HTML_CODE = """<!DOCTYPE html>
       <button onclick="resetShotClock(14)">重設 14 秒</button>
     </div>
     <div style="margin-top: 6px;">
-      <button class="btn-small" onclick="adjustShotSeconds(1)">+1 秒</button>
-      <button class="btn-small" onclick="adjustShotSeconds(-1)">-1 秒</button>
+      <button class="btn-small" onclick="adjustShotTime(1000)">+1 秒</button>
+      <button class="btn-small" onclick="adjustShotTime(-1000)">-1 秒</button>
+      <button class="btn-small" onclick="adjustShotTime(100)">+0.1 秒</button>
+      <button class="btn-small" onclick="adjustShotTime(-100)">-0.1 秒</button>
     </div>
     <div class="scores">
       <div class="team-box">
-        <input type="text" class="team-name-input" value="主隊 HOME" />
+        <input type="text" id="homeName" class="team-name-input" value="主隊 HOME" />
         <div class="score" id="homeScore">0</div>
         <div>
           <button onclick="addScore('home', 1)">+1</button>
@@ -85,7 +88,7 @@ HTML_CODE = """<!DOCTYPE html>
         </div>
       </div>
       <div class="team-box">
-        <input type="text" class="team-name-input" value="客隊 GUEST" />
+        <input type="text" id="guestName" class="team-name-input" value="客隊 GUEST" />
         <div class="score" id="guestScore">0</div>
         <div>
           <button onclick="addScore('guest', 1)">+1</button>
@@ -106,15 +109,24 @@ HTML_CODE = """<!DOCTYPE html>
   </div>
   <script>
     const MAX_QUARTERS = 10;
-    let gameTenths = 6000;
-    let shotSeconds = 24;
+    const DEFAULT_GAME_MS = 600000; // 10 分鐘 = 600,000 毫秒
+    const DEFAULT_SHOT_MS = 24000;  // 24 秒 = 24,000 毫秒
+
+    // 改用高精度毫秒儲存時間狀態
+    let gameRemainingMs = DEFAULT_GAME_MS;
+    let shotRemainingMs = DEFAULT_SHOT_MS;
+    let shotClockDisabled = false; // 當主時間少於重設的進攻時間時關閉顯示
+
+    let isGameRunning = false;
+    let isShotRunning = false;
+    let lastTickTime = null;
+    let tickerInterval = null;
+
     let quarter = 1;
     let homeScore = 0;
     let guestScore = 0;
     let homeFouls = 0;
     let guestFouls = 0;
-    let gameInterval = null;
-    let shotInterval = null;
     let audioCtx = null;
 
     function initAudio() {
@@ -142,139 +154,67 @@ HTML_CODE = """<!DOCTYPE html>
       osc2.stop(audioCtx.currentTime + duration);
     }
 
+    // 核心高精度時間推進迴圈（統一對齊主計時與進攻計時）
+    function tick() {
+      const now = performance.now();
+      const delta = now - lastTickTime;
+      lastTickTime = now;
+
+      let buzzerTriggered = false;
+
+      if (isGameRunning) {
+        gameRemainingMs = Math.max(0, gameRemainingMs - delta);
+        if (gameRemainingMs === 0) {
+          stopAllTimers(false);
+          playBuzzer(2.0);
+          buzzerTriggered = true;
+        }
+      }
+
+      if (isShotRunning && !shotClockDisabled && !buzzerTriggered) {
+        shotRemainingMs = Math.max(0, shotRemainingMs - delta);
+        if (shotRemainingMs === 0) {
+          stopAllTimers(false);
+          playBuzzer(1.2);
+        }
+      }
+
+      updateDisplay();
+    }
+
+    function ensureTickerActive() {
+      if ((isGameRunning || isShotRunning) && !tickerInterval) {
+        lastTickTime = performance.now();
+        tickerInterval = setInterval(tick, 30); // 約 33fps 刷新，兼顧精準度與流暢度
+      } else if (!isGameRunning && !isShotRunning && tickerInterval) {
+        clearInterval(tickerInterval);
+        tickerInterval = null;
+        lastTickTime = null;
+      }
+    }
+
     function updateDisplay() {
+      // 1. 更新主計時器（最後 1 分鐘內切換為 0.1 秒精度）
       const clockEl = document.getElementById('gameClock');
-      if (gameTenths < 600) {
-        const secs = String(Math.floor(gameTenths / 10)).padStart(2, '0');
-        const tenths = gameTenths % 10;
+      const totalGameTenths = Math.ceil(gameRemainingMs / 100);
+      if (totalGameTenths < 600) {
+        const secs = String(Math.floor(totalGameTenths / 10)).padStart(2, '0');
+        const tenths = totalGameTenths % 10;
         clockEl.textContent = `${secs}.${tenths}`;
         clockEl.classList.add('clock-last-minute');
       } else {
-        const totalSecs = Math.floor(gameTenths / 10);
+        const totalSecs = Math.floor(totalGameTenths / 10);
         const mins = String(Math.floor(totalSecs / 60)).padStart(2, '0');
         const secs = String(totalSecs % 60).padStart(2, '0');
         clockEl.textContent = `${mins}:${secs}`;
         clockEl.classList.remove('clock-last-minute');
       }
-      document.getElementById('shotClock').textContent = shotSeconds;
-      document.getElementById('quarter').textContent = quarter;
-      document.getElementById('homeScore').textContent = homeScore;
-      document.getElementById('guestScore').textContent = guestScore;
 
-      const gameStatusEl = document.getElementById('gameStatus');
-      gameStatusEl.textContent = gameInterval ? '主計時：計時中' : '主計時：暫停中';
-      gameStatusEl.className = gameInterval ? 'status-badge status-running' : 'status-badge';
-
-      const shotStatusEl = document.getElementById('shotStatus');
-      shotStatusEl.textContent = shotInterval ? '進攻計時：計時中' : '進攻計時：暫停中';
-      shotStatusEl.className = shotInterval ? 'status-badge status-running' : 'status-badge';
-
-      document.getElementById('nextQuarterBtn').disabled = (quarter >= MAX_QUARTERS);
-
-      const homeFoulEl = document.getElementById('homeFouls');
-      const guestFoulEl = document.getElementById('guestFouls');
-      homeFoulEl.textContent = homeFouls;
-      guestFoulEl.textContent = guestFouls;
-      homeFoulEl.className = homeFouls >= 5 ? 'foul-count bonus-alert' : 'foul-count';
-      guestFoulEl.className = guestFouls >= 5 ? 'foul-count bonus-alert' : 'foul-count';
-      document.getElementById('homeBonus').innerHTML = homeFouls >= 5 ? '<span class="bonus-alert">⚠️ 團隊犯規滿 5 次（對手加罰）</span>' : '';
-      document.getElementById('guestBonus').innerHTML = guestFouls >= 5 ? '<span class="bonus-alert">⚠️ 團隊犯規滿 5 次（對手加罰）</span>' : '';
-    }
-
-    function startGameClock() {
-      if (gameInterval || gameTenths <= 0) return;
-      gameInterval = setInterval(() => {
-        if (gameTenths > 0) gameTenths--;
-        updateDisplay();
-        if (gameTenths === 0) { stopAllTimers(); playBuzzer(2.0); }
-      }, 100);
-    }
-
-    function stopGameClock() {
-      if (gameInterval) { clearInterval(gameInterval); gameInterval = null; }
-    }
-
-    function startShotClock() {
-      if (shotInterval || shotSeconds <= 0) return;
-      shotInterval = setInterval(() => {
-        if (shotSeconds > 0) shotSeconds--;
-        updateDisplay();
-        if (shotSeconds === 0) { stopAllTimers(); playBuzzer(1.2); }
-      }, 1000);
-    }
-
-    function stopShotClock() {
-      if (shotInterval) { clearInterval(shotInterval); shotInterval = null; }
-    }
-
-    function stopAllTimers() {
-      stopGameClock();
-      stopShotClock();
-      updateDisplay();
-    }
-
-    function toggleGameTimer() {
-      initAudio();
-      if (gameInterval) { stopAllTimers(); }
-      else { startGameClock(); if (shotSeconds > 0) startShotClock(); updateDisplay(); }
-    }
-
-    function toggleShotTimer() {
-      initAudio();
-      if (shotInterval) stopShotClock();
-      else startShotClock();
-      updateDisplay();
-    }
-
-    function adjustGameTime(deltaTenths) {
-      gameTenths = Math.max(0, gameTenths + deltaTenths);
-      updateDisplay();
-    }
-
-    function resetShotClock(sec) { shotSeconds = sec; updateDisplay(); }
-    function adjustShotSeconds(delta) { shotSeconds = Math.max(0, shotSeconds + delta); updateDisplay(); }
-
-    function addScore(team, points) {
-      if (team === 'home') homeScore = Math.max(0, homeScore + points);
-      else guestScore = Math.max(0, guestScore + points);
-      updateDisplay();
-    }
-
-    function changeFoul(team, delta) {
-      if (team === 'home') homeFouls = Math.max(0, homeFouls + delta);
-      else guestFouls = Math.max(0, guestFouls + delta);
-      updateDisplay();
-    }
-
-    function nextQuarter() {
-      if (quarter >= MAX_QUARTERS) return;
-      stopAllTimers();
-      quarter++;
-      gameTenths = 6000;
-      shotSeconds = 24;
-      homeFouls = 0;
-      guestFouls = 0;
-      updateDisplay();
-    }
-
-    function resetGame() {
-      stopAllTimers();
-      gameTenths = 6000;
-      shotSeconds = 24;
-      quarter = 1;
-      homeScore = 0;
-      guestScore = 0;
-      homeFouls = 0;
-      guestFouls = 0;
-      updateDisplay();
-    }
-  </script>
-</body>
-</html>"""
-
-@app.route("/")
-def home():
-    return render_template_string(HTML_CODE)
-
-if __name__ == "__main__":
-    app.run()
+      // 2. 更新進攻計時器（最後 5 秒內顯示 0.1 秒精度；若已關閉則顯示 --）
+      const shotEl = document.getElementById('shotClock');
+      if (shotClockDisabled) {
+        shotEl.textContent = '--';
+        shotEl.classList.add('shot-clock-off');
+      } else {
+        shotEl.classList.remove('shot-clock-off');
+        const totalShotTenths = Math.ceil(shotRemainingMs / 100);
