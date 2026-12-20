@@ -218,3 +218,156 @@ HTML_CODE = """<!DOCTYPE html>
       } else {
         shotEl.classList.remove('shot-clock-off');
         const totalShotTenths = Math.ceil(shotRemainingMs / 100);
+        if (totalShotTenths < 50 && totalShotTenths > 0) {
+          const secs = Math.floor(totalShotTenths / 10);
+          const tenths = totalShotTenths % 10;
+          shotEl.textContent = `${secs}.${tenths}`;
+        } else {
+          shotEl.textContent = Math.ceil(shotRemainingMs / 1000);
+        }
+      }
+
+      // 3. 更新狀態標籤與比數
+      document.getElementById('quarter').textContent = quarter;
+      document.getElementById('homeScore').textContent = homeScore;
+      document.getElementById('guestScore').textContent = guestScore;
+
+      const gameStatusEl = document.getElementById('gameStatus');
+      gameStatusEl.textContent = isGameRunning ? '主計時：計時中' : '主計時：暫停中';
+      gameStatusEl.className = isGameRunning ? 'status-badge status-running' : 'status-badge';
+
+      const shotStatusEl = document.getElementById('shotStatus');
+      if (shotClockDisabled) {
+        shotStatusEl.textContent = '進攻計時：已關閉（低於進攻秒數）';
+        shotStatusEl.className = 'status-badge';
+      } else {
+        shotStatusEl.textContent = isShotRunning ? '進攻計時：計時中' : '進攻計時：暫停中';
+        shotStatusEl.className = isShotRunning ? 'status-badge status-running' : 'status-badge';
+      }
+
+      document.getElementById('nextQuarterBtn').disabled = (quarter >= MAX_QUARTERS);
+
+      const homeFoulEl = document.getElementById('homeFouls');
+      const guestFoulEl = document.getElementById('guestFouls');
+      homeFoulEl.textContent = homeFouls;
+      guestFoulEl.textContent = guestFouls;
+      homeFoulEl.className = homeFouls >= 5 ? 'foul-count bonus-alert' : 'foul-count';
+      guestFoulEl.className = guestFouls >= 5 ? 'foul-count bonus-alert' : 'foul-count';
+      document.getElementById('homeBonus').innerHTML = homeFouls >= 5 ? '<span class="bonus-alert">⚠️ 團隊犯規滿 5 次（對手加罰）</span>' : '';
+      document.getElementById('guestBonus').innerHTML = guestFouls >= 5 ? '<span class="bonus-alert">⚠️ 團隊犯規滿 5 次（對手加罰）</span>' : '';
+    }
+
+    function stopAllTimers(shouldUpdateDisplay = true) {
+      isGameRunning = false;
+      isShotRunning = false;
+      ensureTickerActive();
+      if (shouldUpdateDisplay) updateDisplay();
+    }
+
+    function toggleGameTimer() {
+      initAudio();
+      if (isGameRunning) {
+        stopAllTimers();
+      } else {
+        if (gameRemainingMs <= 0) return;
+        isGameRunning = true;
+        if (!shotClockDisabled && shotRemainingMs > 0) {
+          isShotRunning = true;
+        }
+        ensureTickerActive();
+        updateDisplay();
+      }
+    }
+
+    function toggleShotTimer() {
+      initAudio();
+      if (shotClockDisabled) return;
+      if (isShotRunning) {
+        isShotRunning = false;
+      } else {
+        if (shotRemainingMs <= 0) return;
+        isShotRunning = true;
+      }
+      ensureTickerActive();
+      updateDisplay();
+    }
+
+    function adjustGameTime(deltaMs) {
+      gameRemainingMs = Math.max(0, gameRemainingMs + deltaMs);
+      if (shotClockDisabled && gameRemainingMs > shotRemainingMs) {
+        shotClockDisabled = false;
+      }
+      updateDisplay();
+    }
+
+    function resetShotClock(sec) {
+      const targetMs = sec * 1000;
+      shotRemainingMs = targetMs;
+
+      if (gameRemainingMs > 0 && gameRemainingMs <= targetMs) {
+        shotClockDisabled = true;
+        isShotRunning = false;
+      } else {
+        shotClockDisabled = false;
+        if (isGameRunning) {
+          isShotRunning = true;
+        }
+      }
+      ensureTickerActive();
+      updateDisplay();
+    }
+
+    function adjustShotTime(deltaMs) {
+      shotClockDisabled = false;
+      shotRemainingMs = Math.max(0, shotRemainingMs + deltaMs);
+      updateDisplay();
+    }
+
+    function addScore(team, points) {
+      if (team === 'home') homeScore = Math.max(0, homeScore + points);
+      else guestScore = Math.max(0, guestScore + points);
+      updateDisplay();
+    }
+
+    function changeFoul(team, delta) {
+      if (team === 'home') homeFouls = Math.max(0, homeFouls + delta);
+      else guestFouls = Math.max(0, guestFouls + delta);
+      updateDisplay();
+    }
+
+    function nextQuarter() {
+      if (quarter >= MAX_QUARTERS) return;
+      stopAllTimers(false);
+      quarter++;
+      gameRemainingMs = DEFAULT_GAME_MS;
+      shotRemainingMs = DEFAULT_SHOT_MS;
+      shotClockDisabled = false;
+      homeFouls = 0;
+      guestFouls = 0;
+      updateDisplay();
+    }
+
+    function resetGame() {
+      stopAllTimers(false);
+      gameRemainingMs = DEFAULT_GAME_MS;
+      shotRemainingMs = DEFAULT_SHOT_MS;
+      shotClockDisabled = false;
+      quarter = 1;
+      homeScore = 0;
+      guestScore = 0;
+      homeFouls = 0;
+      guestFouls = 0;
+      document.getElementById('homeName').value = '主隊 HOME';
+      document.getElementById('guestName').value = '客隊 GUEST';
+      updateDisplay();
+    }
+  </script>
+</body>
+</html>"""
+
+@app.route("/")
+def home():
+    return render_template_string(HTML_CODE)
+
+if __name__ == "__main__":
+    app.run()
